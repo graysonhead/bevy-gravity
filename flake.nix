@@ -27,7 +27,6 @@
 
           rust-bin = pkgs.rust-bin.selectLatestNightlyWith
             (toolchain: toolchain.default.override {
-              targets = [ "wasm32-unknown-unknown" ];
               extensions = [ "rust-src" ];
             });
           naersk-lib = naersk.lib.${system}.override {
@@ -44,7 +43,7 @@
             renderdoc
           ];
           build-deps = with pkgs; [
-            pkgconfig
+            pkg-config
             mold
             clang
             makeWrapper
@@ -57,7 +56,9 @@
             xorg.libXrandr
             xorg.libXi
             xorg.libxcb
+            libxkbcommon
             libGL
+            wayland.dev
             vulkan-loader
             vulkan-headers
           ];

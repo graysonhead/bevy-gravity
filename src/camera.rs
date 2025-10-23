@@ -1,6 +1,5 @@
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::prelude::*;
-use bevy_mod_picking::{PickingCameraBundle, PickingEvent};
 
 use crate::CelestialBody;
 
@@ -31,15 +30,13 @@ pub struct PanOrbitCameraPlugin;
 impl Plugin for PanOrbitCameraPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PanOrbitCamera>()
-            .add_startup_system(spawn_camera)
-            .add_system(pan_orbit_camera)
-            .add_system(set_camera_to_picked_object);
+            .add_systems(Startup, (spawn_camera, pan_orbit_camera, set_camera_to_picked_object));
     }
 }
 
 /// Pan the camera with middle mouse click, zoom with scroll wheel, orbit with right mouse click.
 fn pan_orbit_camera(
-    windows: Res<Windows>,
+    windows: Res<Window>,
     mut ev_motion: EventReader<MouseMotion>,
     mut ev_scroll: EventReader<MouseWheel>,
     input_mouse: Res<Input<MouseButton>>,

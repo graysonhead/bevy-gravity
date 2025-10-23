@@ -1,6 +1,4 @@
-use crate::*;
 use bevy::prelude::*;
-use bevy_prototype_debug_lines::DebugLines;
 pub struct CelestialBodyPlugin;
 
 // The actual value is 0.00000000006672 m^3/kg/sec^2
@@ -11,9 +9,7 @@ impl Plugin for CelestialBodyPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<CelestialBody>()
             .register_type::<Mass>()
-            .add_system(update_velocity)
-            .add_system(predict_paths)
-            .add_system(update_position);
+            .add_systems(Update, (update_velocity, predict_paths, update_position));
     }
 }
 
@@ -54,7 +50,7 @@ fn update_velocity(
                     our_mass,
                     other_transform,
                     other_mass,
-                    time.delta_seconds(),
+                    time.delta_secs(),
                 );
             }
         }
@@ -86,10 +82,7 @@ struct LocationState<'a> {
     velocity: Vec3,
 }
 
-fn predict_paths(
-    massed_bodies: Query<(Entity, &Mass, &CelestialBody, &GlobalTransform)>,
-    mut lines: ResMut<DebugLines>,
-) {
+fn predict_paths(massed_bodies: Query<(Entity, &Mass, &CelestialBody, &GlobalTransform)>) {
     //For now, this only works for massed bodies
     let mut current_positions: Vec<LocationState> = Vec::new();
     for (entity, mass, body, transform) in &massed_bodies {
@@ -120,7 +113,6 @@ fn predict_paths(
                 }
                 let updated_translation =
                     body.transform.translation() - current_velocity * time_step as f32;
-                lines.line(body.transform.translation(), updated_translation, 0.0);
                 let new_transform = GlobalTransform::from_translation(updated_translation);
                 LocationState {
                     entity: body.entity,
@@ -134,15 +126,10 @@ fn predict_paths(
     }
 }
 
-fn update_position(
-    mut bodies: Query<(&CelestialBody, &mut Transform)>,
-    mut lines: ResMut<DebugLines>,
-    time: Res<Time>,
-) {
+fn update_position(mut bodies: Query<(&CelestialBody, &mut Transform)>, time: Res<Time>) {
     for (body, mut transform) in &mut bodies {
         let line_staring_point = transform.translation;
-        let new_transform = transform.translation + body.velocity * time.delta_seconds();
-        transform.translation -= body.velocity * time.delta_seconds();
-        lines.line(line_staring_point, new_transform, 100.0);
+        let new_transform = transform.translation + body.velocity * time.delta_secs();
+        transform.translation -= body.velocity * time.delta_secs();
     }
 }
