@@ -16,9 +16,9 @@ fn main() {
         // Use planetary scale with faster time for better visualization
         .add_plugins(CelestialBodyPlugin {
             config: GravityConfig {
-                meters_per_unit: 1e6, // 1000 km per unit (same as planetary())
+                meters_per_unit: 1e6,              // 1000 km per unit (same as planetary())
                 kilograms_per_mass_unit: 5.972e24, // Earth masses
-                seconds_per_time_unit: 100.0, // Accelerated physics for faster orbits
+                seconds_per_time_unit: 100.0,      // Accelerated physics for faster orbits
             },
         })
         .add_plugins(LogDiagnosticsPlugin::default())
@@ -84,7 +84,7 @@ fn spawn_scene(
         &config,
         &earth_mass,
         orbital_position,
-        orbit_axis
+        orbit_axis,
     );
 
     let moon_mass = Mass::moon();
@@ -110,10 +110,19 @@ fn spawn_scene(
     let real_speed_kmh = config.units_to_meters(orbital_speed) * 3.6; // Convert m/s to km/h
 
     info!("=== Two Bodies Orbital Simulation ===");
-    info!("Scale: 1 Bevy unit = {} km", config.meters_per_unit / 1000.0);
+    info!(
+        "Scale: 1 Bevy unit = {} km",
+        config.meters_per_unit / 1000.0
+    );
     info!("Central body: Earth ({:.2e} kg)", earth_mass.kilograms);
     info!("Orbiting body: Moon ({:.2e} kg)", moon_mass.kilograms);
-    info!("Orbital distance: {:.1} Bevy units ({:.0} km)", orbital_radius, real_distance_km);
-    info!("Orbital speed: {:.4} Bevy units/s ({:.0} km/h)", orbital_speed, real_speed_kmh);
+    info!(
+        "Orbital distance: {:.1} Bevy units ({:.0} km)",
+        orbital_radius, real_distance_km
+    );
+    info!(
+        "Orbital speed: {:.4} Bevy units/s ({:.0} km/h)",
+        orbital_speed, real_speed_kmh
+    );
     info!("Camera positioned above, looking down on the orbital plane");
 }

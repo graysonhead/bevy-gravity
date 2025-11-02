@@ -7,7 +7,6 @@ use gravity::*;
 
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 
-
 use rand::Rng;
 
 fn main() {

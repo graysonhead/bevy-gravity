@@ -20,3 +20,8 @@ doc-scrape-examples = true
 name = "two-bodies"
 path = "examples/two_bodies.rs"
 doc-scrape-examples = true
+
+[[example]]
+name = "pinned-orbit"
+path = "examples/pinned_orbit.rs"
+doc-scrape-examples = true
