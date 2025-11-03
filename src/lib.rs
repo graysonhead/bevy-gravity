@@ -2,6 +2,9 @@ use bevy::prelude::*;
 use bevy::time::{Fixed, Time};
 use uom::si::mass::kilogram;
 
+pub mod path_prediction;
+pub use path_prediction::{PathPrediction, PredictedPath, PathPredictionConfig, PathVisualization};
+
 pub struct CelestialBodyPlugin {
     pub config: GravityConfig,
 }
@@ -274,11 +277,17 @@ pub fn unpin_body(commands: &mut Commands, entity: Entity) {
 impl Plugin for CelestialBodyPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.config.clone())
+            .insert_resource(PathPredictionConfig::default())
             .register_type::<CelestialBody>()
             .register_type::<Mass>()
             .register_type::<Pinned>()
-            .add_systems(FixedUpdate, update_physics_symplectic);
-        // .add_systems(Update, predict_paths); // TODO: Fix predict_paths function later
+            .register_type::<PathPrediction>()
+            .add_systems(FixedUpdate, update_physics_symplectic)
+            .add_systems(Update, (
+                path_prediction::predict_paths,
+                path_prediction::update_path_visualizations,
+                path_prediction::cleanup_path_visualizations,
+            ).chain());
     }
 }
 
@@ -293,6 +302,7 @@ pub struct CelestialBody {
 #[derive(Reflect, Component, Default)]
 #[reflect(Component)]
 pub struct Pinned;
+
 
 /// Mass component with type-safe units that supports Bevy reflection.
 ///
@@ -429,50 +439,6 @@ fn calculate_velocity_impact(
     acceleration * time_step_secs
 }
 
-// TODO: Fix predict_paths function to use new GravityConfig and Mass API
-// fn predict_paths(massed_bodies: Query<(Entity, &Mass, &CelestialBody, &GlobalTransform)>) {
-//     //For now, this only works for massed bodies
-//     let mut current_positions: Vec<LocationState> = Vec::new();
-//     for (entity, mass, body, transform) in &massed_bodies {
-//         current_positions.push(LocationState {
-//             entity,
-//             mass,
-//             body,
-//             transform: *transform,
-//             velocity: body.velocity,
-//         });
-//     }
-//     for time_step in (0..10000).map(|x| x as f64 * 0.01) {
-//         current_positions = current_positions
-//             .iter()
-//             .map(|body| {
-//                 let mut current_velocity = body.velocity;
-//                 for other_body in &current_positions {
-//                     if body.entity != other_body.entity {
-//                         let acceleration = calculate_velocity_impact(
-//                             &body.transform,
-//                             body.mass,
-//                             &other_body.transform,
-//                             other_body.mass,
-//                             time_step as f32,
-//                         );
-//                         current_velocity += acceleration;
-//                     }
-//                 }
-//                 let updated_translation =
-//                     body.transform.translation() - current_velocity * time_step as f32;
-//                 let new_transform = GlobalTransform::from_translation(updated_translation);
-//                 LocationState {
-//                     entity: body.entity,
-//                     mass: body.mass,
-//                     body: body.body,
-//                     transform: new_transform,
-//                     velocity: current_velocity,
-//                 }
-//             })
-//             .collect();
-//     }
-// }
 
 #[cfg(test)]
 mod tests {

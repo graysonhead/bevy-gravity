@@ -71,6 +71,11 @@ fn spawn_scene(
         CelestialBody {
             velocity: Vec3::ZERO, // Stationary
         },
+        PathPrediction {
+            display_path: true,
+            path_color: Color::srgb(0.0, 1.0, 0.0), // Green path for Earth
+            max_display_points: 1000,
+        },
         Name::new("Earth"),
     ));
 
@@ -99,6 +104,11 @@ fn spawn_scene(
         moon_mass.clone(),
         CelestialBody {
             velocity: orbital_velocity,
+        },
+        PathPrediction {
+            display_path: true,
+            path_color: Color::srgb(1.0, 1.0, 0.0), // Yellow path for Moon
+            max_display_points: 1000,
         },
         Name::new("Moon"),
     ));

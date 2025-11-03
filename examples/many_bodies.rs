@@ -61,7 +61,7 @@ fn spawn_scene(
 
         let sphere_mesh = meshes.add(Sphere::new(0.45));
 
-        commands.spawn((
+        let mut entity_commands = commands.spawn((
             Mesh3d(sphere_mesh.clone()),
             MeshMaterial3d(materials.add(StandardMaterial { ..default() })),
             Transform::from_xyz(x_offset, y_offset, z_offset),
@@ -71,5 +71,14 @@ fn spawn_scene(
             },
             Name::new(format!("Planet_{}", i)),
         ));
+
+        // Add path prediction to the first planet for testing
+        if i == 0 {
+            entity_commands.insert(PathPrediction {
+                display_path: true,
+                path_color: Color::srgb(1.0, 0.0, 0.0), // Red path for visibility
+                max_display_points: 1000,
+            });
+        }
     }
 }
