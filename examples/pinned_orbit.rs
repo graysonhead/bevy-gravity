@@ -13,12 +13,11 @@ fn main() {
         .add_plugins(DefaultPlugins)
         .add_plugins(EguiPlugin::default())
         .add_plugins(WorldInspectorPlugin::new())
-        // Use planetary scale with faster time for better visualization
+        // Use planetary scale for realistic simulation
         .add_plugins(CelestialBodyPlugin {
             config: GravityConfig {
-                meters_per_unit: 1e6,              // 1000 km per unit (same as planetary())
-                kilograms_per_mass_unit: 5.972e24, // Earth masses
-                seconds_per_time_unit: 100.0,      // Accelerated physics for faster orbits
+                length_scale: gravity::Length::from_kilometers(1000.0), // 1000 km per unit
+                mass_scale: gravity::Mass::earth(),                     // Earth masses
             },
         })
         .add_plugins(LogDiagnosticsPlugin::default())
@@ -135,15 +134,17 @@ fn spawn_scene(
         .id();
 
     // Print some info about the simulation
-    let orbital_radius = orbital_position.length();
-    let orbital_speed = gravity::calculate_orbital_velocity(&config, &earth_mass, orbital_radius);
-    let real_distance_km = config.units_to_meters(orbital_radius) / 1000.0;
+    let orbital_radius_bevy_units = orbital_position.length();
+    let orbital_radius_meters = config.units_to_meters(orbital_radius_bevy_units);
+    let orbital_radius_length = gravity::Length::from_meters(orbital_radius_meters);
+    let orbital_speed = gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
+    let real_distance_km = orbital_radius_meters / 1000.0;
     let real_speed_kmh = config.units_to_meters(orbital_speed) * 3.6; // Convert m/s to km/h
 
     info!("=== Pinned Orbit Simulation ===");
     info!(
         "Scale: 1 Bevy unit = {} km",
-        config.meters_per_unit / 1000.0
+        config.length_scale.meters() / 1000.0
     );
     info!(
         "Central body: Earth ({:.2e} kg) - PINNED",
@@ -152,7 +153,7 @@ fn spawn_scene(
     info!("Orbiting body: Moon ({:.2e} kg)", moon_mass.kilograms);
     info!(
         "Orbital distance: {:.1} Bevy units ({:.0} km)",
-        orbital_radius, real_distance_km
+        orbital_radius_bevy_units, real_distance_km
     );
     info!(
         "Orbital speed: {:.4} Bevy units/s ({:.0} km/h)",

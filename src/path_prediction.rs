@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use crate::{GravityConfig, Mass, CelestialBody, Pinned};
+use crate::{GravityConfig, Mass, CelestialBody, Pinned, TimeInterval, TimeScale};
 use std::collections::HashMap;
 
 /// Configuration for path prediction display per celestial body.
@@ -48,8 +48,8 @@ pub struct PathVisualization {
 pub struct PathPredictionConfig {
     /// Number of steps to predict into the future
     pub prediction_steps: usize,
-    /// Time step for prediction simulation (usually matches physics timestep)
-    pub prediction_timestep: f32,
+    /// Time step for prediction simulation (type-safe TimeInterval)
+    pub prediction_timestep: TimeInterval,
     /// Whether path prediction is enabled globally
     pub enabled: bool,
 }
@@ -57,8 +57,8 @@ pub struct PathPredictionConfig {
 impl Default for PathPredictionConfig {
     fn default() -> Self {
         Self {
-            prediction_steps: 1000,
-            prediction_timestep: 1.0 / 60.0, // Default to 60 FPS timestep
+            prediction_steps: 10000, // Much more steps for complete orbits
+            prediction_timestep: TimeInterval::from_seconds(1.0 / 60.0), // Default to 60 FPS timestep
             enabled: true,
         }
     }
@@ -76,9 +76,12 @@ struct BodyState {
 
 /// Predicts future paths of all celestial bodies using n-body simulation.
 /// Updates PredictedPath components for bodies that have PathPrediction.
+/// Takes current time scale into account to show accurate future trajectories.
 pub fn predict_paths(
     prediction_config: Res<PathPredictionConfig>,
     gravity_config: Res<GravityConfig>,
+    time_scale: Res<TimeScale>,
+    time: Res<Time<Fixed>>,
     bodies: Query<(Entity, &CelestialBody, &GlobalTransform, &Mass)>,
     pinned_bodies: Query<Entity, With<Pinned>>,
     path_prediction_bodies: Query<Entity, With<PathPrediction>>,
@@ -98,6 +101,9 @@ pub fn predict_paths(
     // Capture current state of all bodies
     let mut body_states: Vec<BodyState> = Vec::new();
     for (entity, body, transform, mass) in &bodies {
+        info!("Capturing state for entity {:?}: pos={:?}, vel={:?}, mass={:.2e}kg, pinned={}",
+              entity, transform.translation(), body.velocity, mass.kg(), pinned_bodies.contains(entity));
+
         body_states.push(BodyState {
             entity,
             mass: mass.clone(),
@@ -115,8 +121,16 @@ pub fn predict_paths(
         predicted_trajectories.insert(entity, Vec::new());
     }
 
+    // Use the user-configured prediction steps directly - no artificial limits
+    let effective_prediction_steps = prediction_config.prediction_steps;
+
+    // Use the exact same timestep as main physics for consistency
+    let physics_timestep = time.delta_secs();
+
+    info!("Path prediction using timestep: {:.6}s (same as main physics)", physics_timestep);
+
     // Run forward simulation using the same physics as the main simulation
-    for _step in 0..prediction_config.prediction_steps {
+    for _step in 0..effective_prediction_steps {
         // Step 1: Update velocities using current positions (Symplectic Euler)
         for i in 0..body_states.len() {
             if body_states[i].is_pinned {
@@ -132,7 +146,7 @@ pub fn predict_paths(
                         &body_states[i].mass,
                         body_states[j].position,
                         &body_states[j].mass,
-                        prediction_config.prediction_timestep,
+                        physics_timestep,
                     );
                     body_states[i].velocity += velocity_change;
                 }
@@ -142,7 +156,7 @@ pub fn predict_paths(
         // Step 2: Update positions using the newly computed velocities
         for body_state in &mut body_states {
             if !body_state.is_pinned {
-                body_state.position += body_state.velocity * prediction_config.prediction_timestep;
+                body_state.position += body_state.velocity * physics_timestep;
             }
         }
 
@@ -150,12 +164,25 @@ pub fn predict_paths(
         for body_state in &body_states {
             if let Some(trajectory) = predicted_trajectories.get_mut(&body_state.entity) {
                 trajectory.push(body_state.position);
+
+                // Debug: Log first few positions to see trajectory direction
+                if trajectory.len() <= 5 {
+                    info!("Entity {:?} step {}: pos={:?}, vel={:?}",
+                          body_state.entity, trajectory.len(), body_state.position, body_state.velocity);
+                }
             }
         }
     }
 
     // Update PredictedPath components
     for (entity, trajectory) in predicted_trajectories {
+        // Debug: Log path prediction info
+        info!(
+            "Path prediction for entity {:?}: {} points generated",
+            entity,
+            trajectory.len()
+        );
+
         if let Ok(mut predicted_path) = predicted_paths.get_mut(entity) {
             predicted_path.points = trajectory;
         } else {
@@ -209,9 +236,19 @@ pub fn update_path_visualizations(
     let (Some(meshes), Some(materials)) = (meshes.as_mut(), materials.as_mut()) else {
         return;
     };
+
     // Create new visualizations for bodies that don't have them yet
     for (entity, path_config, predicted_path) in &bodies_with_paths {
+        info!(
+            "Creating path visualization for entity {:?}: {} points, display={}, max_display={}",
+            entity,
+            predicted_path.points.len(),
+            path_config.display_path,
+            path_config.max_display_points
+        );
+
         if !path_config.display_path || predicted_path.points.is_empty() {
+            info!("Skipping visualization: display={}, points={}", path_config.display_path, predicted_path.points.len());
             continue;
         }
 
@@ -234,6 +271,8 @@ pub fn update_path_visualizations(
             GlobalTransform::default(),
             Name::new("Path Visualization"),
         )).id();
+
+        info!("Created path mesh entity {:?} for body {:?}", mesh_entity, entity);
 
         // Add PathVisualization component to the celestial body
         commands.entity(entity).insert(PathVisualization { mesh_entity });
@@ -277,15 +316,17 @@ fn create_path_mesh(points: &[Vec3], max_points: usize) -> Mesh {
         points.to_vec()
     };
 
+    info!("Creating path mesh with {} display points from {} total points", display_points.len(), points.len());
+
     let mut mesh = Mesh::new(bevy::render::render_resource::PrimitiveTopology::LineStrip, default());
 
     // Set vertex positions
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, display_points);
 
     // For line strips, no indices are needed - the vertices are connected in order
-
     mesh
 }
+
 
 /// System that cleans up path visualizations when bodies are despawned
 pub fn cleanup_path_visualizations(
@@ -313,14 +354,13 @@ mod tests {
 
         // Set up test configuration - same as used in existing orbital tests
         let test_config = GravityConfig {
-            meters_per_unit: 1e6,              // 1000 km per unit
-            kilograms_per_mass_unit: 5.972e24, // Earth masses
-            seconds_per_time_unit: 100.0,      // Accelerated physics
+            length_scale: crate::Length::from_kilometers(1000.0), // 1000 km per unit
+            mass_scale: crate::Mass::earth(),                      // Earth masses
         };
 
         let prediction_config = PathPredictionConfig {
             prediction_steps: 100, // Smaller number for focused test
-            prediction_timestep: 1.0 / 60.0,
+            prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
         };
 
@@ -470,7 +510,7 @@ mod tests {
         let test_config = GravityConfig::planetary();
         let prediction_config = PathPredictionConfig {
             prediction_steps: 50, // Shorter test for complex system
-            prediction_timestep: 1.0 / 60.0,
+            prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
         };
 
@@ -540,7 +580,7 @@ mod tests {
         let test_config = GravityConfig::planetary();
         let prediction_config = PathPredictionConfig {
             prediction_steps: 100,
-            prediction_timestep: 1.0 / 60.0,
+            prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
         };
 
@@ -682,7 +722,7 @@ mod tests {
         let test_config = GravityConfig::planetary();
         let prediction_config = PathPredictionConfig {
             prediction_steps: 50,
-            prediction_timestep: 1.0 / 60.0,
+            prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
         };
 
