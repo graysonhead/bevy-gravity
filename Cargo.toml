@@ -22,6 +22,11 @@ path = "examples/two_bodies.rs"
 doc-scrape-examples = true
 
 [[example]]
+name = "three-bodies"
+path = "examples/three_bodies.rs"
+doc-scrape-examples = true
+
+[[example]]
 name = "pinned-orbit"
 path = "examples/pinned_orbit.rs"
 doc-scrape-examples = true

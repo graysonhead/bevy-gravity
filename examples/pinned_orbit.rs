@@ -19,6 +19,7 @@ fn main() {
                 length_scale: gravity::Length::from_kilometers(1000.0), // 1000 km per unit
                 mass_scale: gravity::Mass::earth(),                     // Earth masses
             },
+            ..default()
         })
         .add_plugins(LogDiagnosticsPlugin::default())
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
@@ -167,6 +168,7 @@ fn keyboard_controls(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
     celestial_bodies: Query<(Entity, &Name, Option<&Pinned>), With<CelestialBody>>,
+    mut integrator_config: ResMut<IntegratorConfig>,
 ) {
     // List all bodies and their current pin status on startup and when keys are pressed
     if keyboard.just_pressed(KeyCode::KeyH) {
@@ -174,6 +176,7 @@ fn keyboard_controls(
         info!("Press '1' to toggle Earth pin status");
         info!("Press '2' to toggle Moon pin status");
         info!("Press '3' to toggle Asteroid pin status");
+        info!("Press 'I' to toggle integrator (Symplectic Euler ↔ Leapfrog)");
         info!("Press 'H' to show this help");
         info!("=== Current Status ===");
         for (_entity, name, pinned) in celestial_bodies.iter() {
@@ -183,6 +186,16 @@ fn keyboard_controls(
                 info!("{} - FREE", name.as_str());
             }
         }
+        info!("Integrator: {:?}", integrator_config.method);
+    }
+
+    // Toggle integrator
+    if keyboard.just_pressed(KeyCode::KeyI) {
+        integrator_config.method = match integrator_config.method {
+            IntegratorType::SymplecticEuler => IntegratorType::Leapfrog,
+            IntegratorType::Leapfrog => IntegratorType::SymplecticEuler,
+        };
+        info!("🔄 Switched to {:?} integrator", integrator_config.method);
     }
 
     // Toggle pinning based on keyboard input

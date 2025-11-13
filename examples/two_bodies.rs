@@ -47,19 +47,40 @@ pub fn main() {
         .add_plugins(CelestialBodyPlugin {
             config: GravityConfig {
                 length_scale: gravity::Length::from_kilometers(1000.0), // 1000 km per unit (same as planetary())
-                mass_scale: gravity::Mass::earth(),                      // Earth masses
+                mass_scale: gravity::Mass::earth(),                     // Earth masses
             },
+            ..default()
         })
         // Override path prediction config for longer predictions
         .insert_resource(gravity::PathPredictionConfig {
             prediction_steps: 100000, // Predict many steps into the future for complete orbits
             prediction_timestep: gravity::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
+            auto_disable_threshold: None, // Auto-disable at 100x+ speed
         })
         .add_plugins(LogDiagnosticsPlugin::default())
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
-        .add_systems(Startup, (spawn_camera, spawn_scene, spawn_controls_ui, spawn_energy_ui, spawn_time_scale_ui))
-        .add_systems(Update, (handle_velocity_controls, handle_ui_controls, handle_time_scale_controls, update_energy_display, update_time_scale_display, update_camera_tracking))
+        .add_systems(
+            Startup,
+            (
+                spawn_camera,
+                spawn_scene,
+                spawn_controls_ui,
+                spawn_energy_ui,
+                spawn_time_scale_ui,
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                handle_velocity_controls,
+                handle_ui_controls,
+                handle_time_scale_controls,
+                update_energy_display,
+                update_time_scale_display,
+                update_camera_tracking,
+            ),
+        )
         .run();
 }
 
@@ -113,7 +134,7 @@ fn spawn_scene(
         PathPrediction {
             display_path: true,
             path_color: Color::srgb(0.0, 1.0, 0.0), // Green path for Earth
-            max_display_points: 1000,
+            max_display_points: 1000000,
         },
         Name::new("Central Body"),
     ));
@@ -160,8 +181,10 @@ fn spawn_scene(
 
     // Print some info about the simulation
     let orbital_radius = orbital_position.length();
-    let orbital_radius_length = gravity::Length::from_meters(config.units_to_meters(orbital_radius));
-    let orbital_speed = gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
+    let orbital_radius_length =
+        gravity::Length::from_meters(config.units_to_meters(orbital_radius));
+    let orbital_speed =
+        gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
     let real_distance_km = config.units_to_meters(orbital_radius) / 1000.0;
     let real_speed_kmh = config.units_to_meters(orbital_speed) * 3.6; // Convert m/s to km/h
 
@@ -544,8 +567,7 @@ fn handle_velocity_controls(
                 velocity_modified = true;
                 info!(
                     "Orbiter reset to initial state: pos={:?}, vel={:?}",
-                    initial_state.position,
-                    initial_state.velocity
+                    initial_state.position, initial_state.velocity
                 );
             }
 
@@ -598,7 +620,8 @@ fn update_energy_display(
 ) {
     // Calculate energies
     let kinetic_energy = gravity::calculate_total_kinetic_energy(&config, &bodies_with_velocity);
-    let potential_energy = gravity::calculate_total_potential_energy(&config, &bodies_with_position);
+    let potential_energy =
+        gravity::calculate_total_potential_energy(&config, &bodies_with_position);
     let total_energy = kinetic_energy + potential_energy;
 
     // Helper function to format energy values in scientific notation

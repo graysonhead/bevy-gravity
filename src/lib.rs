@@ -4,17 +4,22 @@ use uom::si::mass::kilogram;
 use uom::si::length::{meter, kilometer, astronomical_unit};
 use uom::si::time::second;
 
+pub mod integrators;
 pub mod path_prediction;
+
+pub use integrators::{IntegratorConfig, IntegratorType, reset_integrator_state};
 pub use path_prediction::{PathPrediction, PredictedPath, PathPredictionConfig, PathVisualization};
 
 pub struct CelestialBodyPlugin {
     pub config: GravityConfig,
+    pub integrator_config: IntegratorConfig,
 }
 
 impl Default for CelestialBodyPlugin {
     fn default() -> Self {
         Self {
             config: GravityConfig::planetary(),
+            integrator_config: IntegratorConfig::default(),
         }
     }
 }
@@ -539,12 +544,15 @@ impl Plugin for CelestialBodyPlugin {
         app.insert_resource(self.config.clone())
             .insert_resource(PathPredictionConfig::default())
             .insert_resource(TimeScale::default())
+            .insert_resource(self.integrator_config.clone())
             .register_type::<CelestialBody>()
             .register_type::<Mass>()
             .register_type::<Length>()
             .register_type::<TimeInterval>()
             .register_type::<Pinned>()
             .register_type::<PathPrediction>()
+            .register_type::<IntegratorConfig>()
+            .register_type::<IntegratorType>()
             .add_systems(FixedUpdate, update_physics)
             .add_systems(Update, (
                 path_prediction::predict_paths,
@@ -737,14 +745,14 @@ impl Default for TimeInterval {
     }
 }
 
-/// Semi-implicit Euler integration: update velocity first, then position using the new velocity
-/// This provides much better energy conservation than standard Euler integration
+/// Physics update system that performs gravity integration using the configured integrator
 fn update_physics(
     mut bodies: Query<(Entity, &mut CelestialBody, &mut Transform, &GlobalTransform)>,
     masses: Query<(Entity, &Mass, &GlobalTransform)>,
     pinned_bodies: Query<Entity, With<Pinned>>,
     time: Res<Time<Fixed>>,
     config: Res<GravityConfig>,
+    integrator_config: Res<IntegratorConfig>,
     mut time_scale: ResMut<TimeScale>,
 ) {
     // Calculate how many physics steps to run this frame based on time scale
@@ -759,86 +767,17 @@ fn update_physics(
 
     // Run multiple physics steps for time acceleration
     for _step in 0..steps_to_run {
-        perform_single_physics_step(&mut bodies, &masses, &pinned_bodies, &config, dt);
+        integrators::perform_integration_step(
+            integrator_config.method,
+            &mut bodies,
+            &masses,
+            &pinned_bodies,
+            &config,
+            dt,
+        );
     }
 }
 
-/// Perform a single physics integration step
-///
-/// This function is separated out so we can call it multiple times per frame
-/// for time acceleration while keeping the same timestep for accuracy.
-fn perform_single_physics_step(
-    bodies: &mut Query<(Entity, &mut CelestialBody, &mut Transform, &GlobalTransform)>,
-    masses: &Query<(Entity, &Mass, &GlobalTransform)>,
-    pinned_bodies: &Query<Entity, With<Pinned>>,
-    config: &GravityConfig,
-    dt: f32,
-) {
-    // Step 1: Update velocities using current positions (skip pinned bodies)
-    for (entity, mut body, _transform, global_transform) in bodies.iter_mut() {
-        // Handle pinned bodies: zero velocity and skip gravitational updates
-        if pinned_bodies.contains(entity) {
-            body.velocity = Vec3::ZERO;
-            continue;
-        }
-        let our_mass = match masses
-            .iter()
-            .filter(|(iter_entity, ..)| iter_entity == &entity)
-            .map(|(_iter_entity, mass, _transform)| mass)
-            .collect::<Vec<&Mass>>()
-            .pop()
-        {
-            Some(mass) => mass,
-            None => &Mass::default(),
-        };
-
-        for (other_entity, other_mass, other_transform) in masses.iter() {
-            if entity != other_entity {
-                body.velocity += calculate_velocity_impact(
-                    config,
-                    global_transform,
-                    our_mass,
-                    other_transform,
-                    other_mass,
-                    dt,
-                );
-            }
-        }
-    }
-
-    // Step 2: Update positions using the newly computed velocities (key difference from regular Euler)
-    for (entity, body, mut transform, _global_transform) in bodies.iter_mut() {
-        // Skip position updates for pinned bodies
-        if pinned_bodies.contains(entity) {
-            continue;
-        }
-        transform.translation += body.velocity * dt;
-    }
-}
-
-fn calculate_velocity_impact(
-    config: &GravityConfig,
-    our_transform: &GlobalTransform,
-    our_mass: &Mass,
-    other_transform: &GlobalTransform,
-    other_mass: &Mass,
-    time_step_secs: f32,
-) -> Vec3 {
-    let our_body_transform = our_transform.translation();
-    let other_body_transform = other_transform.translation();
-    let distance = our_body_transform.distance(other_body_transform);
-    let direction = other_body_transform - our_body_transform;
-
-    // Use the mass values converted to simulation units
-    let our_mass_units = config.kg_to_mass_units(our_mass.kg());
-    let other_mass_units = config.kg_to_mass_units(other_mass.kg());
-
-    let force_magnitude =
-        config.gravitational_constant() * our_mass_units * other_mass_units / distance.powi(2);
-    let force = direction.normalize() * force_magnitude;
-    let acceleration = force / our_mass_units;
-    acceleration * time_step_secs
-}
 
 
 #[cfg(test)]
@@ -1071,6 +1010,7 @@ mod tests {
             .add_plugins(TransformPlugin) // Need this to sync Transform -> GlobalTransform
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f32(1.0 / 60.0), // 60 FPS fixed timestep
@@ -1238,6 +1178,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f32(1.0 / 60.0), // 60 FPS
@@ -1356,6 +1297,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f32(1.0 / 60.0),
@@ -1457,6 +1399,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f32(1.0 / 60.0),
@@ -1602,6 +1545,7 @@ mod tests {
                 .add_plugins(TransformPlugin)
                 .add_plugins(CelestialBodyPlugin {
                     config: test_config.clone(),
+                    ..default()
                 })
                 .insert_resource(TimeUpdateStrategy::ManualDuration(
                     std::time::Duration::from_secs_f32(1.0 / 60.0),

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use crate::{GravityConfig, Mass, CelestialBody, Pinned, TimeInterval, TimeScale};
+use crate::integrators::{self, IntegratorConfig};
 use std::collections::HashMap;
 
 /// Configuration for path prediction display per celestial body.
@@ -52,6 +53,9 @@ pub struct PathPredictionConfig {
     pub prediction_timestep: TimeInterval,
     /// Whether path prediction is enabled globally
     pub enabled: bool,
+    /// Automatically disable predictions when TimeScale exceeds this threshold (None = never auto-disable)
+    /// Default: Some(100.0) to save CPU at 100x+ time acceleration
+    pub auto_disable_threshold: Option<f32>,
 }
 
 impl Default for PathPredictionConfig {
@@ -60,18 +64,17 @@ impl Default for PathPredictionConfig {
             prediction_steps: 10000, // Much more steps for complete orbits
             prediction_timestep: TimeInterval::from_seconds(1.0 / 60.0), // Default to 60 FPS timestep
             enabled: true,
+            auto_disable_threshold: Some(100.0), // Auto-disable at 100x+ time scale to save CPU
         }
     }
 }
 
 /// Represents the state of a celestial body during path prediction simulation
+/// Wraps the integrators::BodyState with entity tracking
 #[derive(Clone)]
-struct BodyState {
+struct BodyStateWithEntity {
     entity: Entity,
-    mass: Mass,
-    position: Vec3,
-    velocity: Vec3,
-    is_pinned: bool,
+    state: integrators::BodyState,
 }
 
 /// Predicts future paths of all celestial bodies using n-body simulation.
@@ -80,9 +83,10 @@ struct BodyState {
 pub fn predict_paths(
     prediction_config: Res<PathPredictionConfig>,
     gravity_config: Res<GravityConfig>,
+    integrator_config: Res<IntegratorConfig>,
     time_scale: Res<TimeScale>,
     time: Res<Time<Fixed>>,
-    bodies: Query<(Entity, &CelestialBody, &GlobalTransform, &Mass)>,
+    bodies: Query<(Entity, &CelestialBody, &Transform, &GlobalTransform, &Mass)>,
     pinned_bodies: Query<Entity, With<Pinned>>,
     path_prediction_bodies: Query<Entity, With<PathPrediction>>,
     mut predicted_paths: Query<&mut PredictedPath>,
@@ -93,23 +97,35 @@ pub fn predict_paths(
         return;
     }
 
+    // Early exit if time scale exceeds auto-disable threshold
+    if let Some(threshold) = prediction_config.auto_disable_threshold {
+        if time_scale.scale >= threshold {
+            return;
+        }
+    }
+
     // Only run prediction if there are bodies that want path prediction
     if path_prediction_bodies.is_empty() {
         return;
     }
 
     // Capture current state of all bodies
-    let mut body_states: Vec<BodyState> = Vec::new();
-    for (entity, body, transform, mass) in &bodies {
+    // IMPORTANT: Use Transform.translation instead of GlobalTransform.translation()
+    // because GlobalTransform is only updated by Bevy's transform propagation AFTER
+    // all physics steps complete. At TimeScale > 1x, this would give us stale positions.
+    let mut body_states: Vec<BodyStateWithEntity> = Vec::new();
+    for (entity, body, transform, _global_transform, mass) in &bodies {
         info!("Capturing state for entity {:?}: pos={:?}, vel={:?}, mass={:.2e}kg, pinned={}",
-              entity, transform.translation(), body.velocity, mass.kg(), pinned_bodies.contains(entity));
+              entity, transform.translation, body.velocity, mass.kg(), pinned_bodies.contains(entity));
 
-        body_states.push(BodyState {
+        body_states.push(BodyStateWithEntity {
             entity,
-            mass: mass.clone(),
-            position: transform.translation(),
-            velocity: body.velocity,
-            is_pinned: pinned_bodies.contains(entity),
+            state: integrators::BodyState {
+                position: transform.translation,  // Use Transform, not GlobalTransform!
+                velocity: body.velocity,
+                mass: mass.clone(),
+                is_pinned: pinned_bodies.contains(entity),
+            },
         });
     }
 
@@ -127,48 +143,33 @@ pub fn predict_paths(
     // Use the exact same timestep as main physics for consistency
     let physics_timestep = time.delta_secs();
 
-    info!("Path prediction using timestep: {:.6}s (same as main physics)", physics_timestep);
+    info!("Path prediction using timestep: {:.6}s (same as main physics), integrator: {:?}",
+          physics_timestep, integrator_config.method);
 
-    // Run forward simulation using the same physics as the main simulation
+    // Extract just the states for integration
+    let mut states: Vec<integrators::BodyState> = body_states.iter()
+        .map(|bs| bs.state.clone())
+        .collect();
+
+    // Run forward simulation using the same integrator as the main simulation
     for _step in 0..effective_prediction_steps {
-        // Step 1: Update velocities using current positions (Symplectic Euler)
-        for i in 0..body_states.len() {
-            if body_states[i].is_pinned {
-                body_states[i].velocity = Vec3::ZERO;
-                continue;
-            }
-
-            for j in 0..body_states.len() {
-                if i != j {
-                    let velocity_change = calculate_velocity_impact_for_prediction(
-                        &gravity_config,
-                        body_states[i].position,
-                        &body_states[i].mass,
-                        body_states[j].position,
-                        &body_states[j].mass,
-                        physics_timestep,
-                    );
-                    body_states[i].velocity += velocity_change;
-                }
-            }
-        }
-
-        // Step 2: Update positions using the newly computed velocities
-        for body_state in &mut body_states {
-            if !body_state.is_pinned {
-                body_state.position += body_state.velocity * physics_timestep;
-            }
-        }
+        // Perform integration step using the configured integrator
+        integrators::integrate_body_states(
+            integrator_config.method,
+            &mut states,
+            &gravity_config,
+            physics_timestep,
+        );
 
         // Record positions for bodies with path prediction
-        for body_state in &body_states {
-            if let Some(trajectory) = predicted_trajectories.get_mut(&body_state.entity) {
-                trajectory.push(body_state.position);
+        for (i, body_state_entity) in body_states.iter().enumerate() {
+            if let Some(trajectory) = predicted_trajectories.get_mut(&body_state_entity.entity) {
+                trajectory.push(states[i].position);
 
                 // Debug: Log first few positions to see trajectory direction
                 if trajectory.len() <= 5 {
                     info!("Entity {:?} step {}: pos={:?}, vel={:?}",
-                          body_state.entity, trajectory.len(), body_state.position, body_state.velocity);
+                          body_state_entity.entity, trajectory.len(), states[i].position, states[i].velocity);
                 }
             }
         }
@@ -192,30 +193,6 @@ pub fn predict_paths(
             });
         }
     }
-}
-
-/// Calculate velocity impact for path prediction simulation.
-/// This is the same physics as the main simulation but operates on Vec3 positions directly.
-fn calculate_velocity_impact_for_prediction(
-    config: &GravityConfig,
-    our_position: Vec3,
-    our_mass: &Mass,
-    other_position: Vec3,
-    other_mass: &Mass,
-    time_step_secs: f32,
-) -> Vec3 {
-    let distance = our_position.distance(other_position);
-    let direction = other_position - our_position;
-
-    // Use the mass values converted to simulation units
-    let our_mass_units = config.kg_to_mass_units(our_mass.kg());
-    let other_mass_units = config.kg_to_mass_units(other_mass.kg());
-
-    let force_magnitude =
-        config.gravitational_constant() * our_mass_units * other_mass_units / distance.powi(2);
-    let force = direction.normalize() * force_magnitude;
-    let acceleration = force / our_mass_units;
-    acceleration * time_step_secs
 }
 
 /// System that creates and updates 3D path visualizations for predicted paths.
@@ -362,6 +339,7 @@ mod tests {
             prediction_steps: 100, // Smaller number for focused test
             prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
+            auto_disable_threshold: None, // No auto-disable for tests
         };
 
         // Create test bodies - simple two-body system for predictable behavior
@@ -384,6 +362,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(prediction_config.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -512,6 +491,7 @@ mod tests {
             prediction_steps: 50, // Shorter test for complex system
             prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
+            auto_disable_threshold: None,
         };
 
         let mut app = App::new();
@@ -519,6 +499,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(prediction_config.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -582,6 +563,7 @@ mod tests {
             prediction_steps: 100,
             prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
+            auto_disable_threshold: None,
         };
 
         // Create test bodies - Earth-Moon system with pinned Earth
@@ -603,6 +585,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(prediction_config.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -724,6 +707,7 @@ mod tests {
             prediction_steps: 50,
             prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
+            auto_disable_threshold: None,
         };
 
         let mut app = App::new();
@@ -731,6 +715,7 @@ mod tests {
             .add_plugins(TransformPlugin)
             .add_plugins(CelestialBodyPlugin {
                 config: test_config.clone(),
+                ..default()
             })
             .insert_resource(prediction_config.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -792,5 +777,175 @@ mod tests {
         }
 
         println!("✅ Pinned body with prediction component test passed!");
+    }
+
+    #[test]
+    fn test_prediction_accuracy_at_different_time_scales() {
+        // This test validates that path predictions match actual simulated trajectories
+        // at different time acceleration rates (1x, 10x, 100x)
+
+        println!("\n=== Testing Prediction Accuracy at Different Time Scales ===");
+
+        let test_config = GravityConfig::planetary();
+        let test_steps = 500; // Number of physics steps to test
+
+        // Test at 1x speed
+        println!("\nTesting at 1x speed...");
+        test_prediction_at_time_scale(test_config.clone(), test_steps, 1.0);
+
+        // Test at 10x speed
+        println!("\nTesting at 10x speed...");
+        test_prediction_at_time_scale(test_config.clone(), test_steps, 10.0);
+
+        // Test at 100x speed (would normally be auto-disabled, but we override)
+        println!("\nTesting at 100x speed...");
+        test_prediction_at_time_scale(test_config.clone(), test_steps, 100.0);
+
+        println!("\n✅ Prediction accuracy test passed for all time scales!");
+    }
+
+    fn test_prediction_at_time_scale(gravity_config: GravityConfig, test_steps: usize, time_scale_value: f32) {
+        use crate::TimeScale;
+
+        // Create app for prediction
+        let mut prediction_app = App::new();
+        prediction_app
+            .add_plugins(MinimalPlugins)
+            .add_plugins(TransformPlugin)
+            .add_plugins(crate::CelestialBodyPlugin {
+                config: gravity_config.clone(),
+                integrator_config: crate::integrators::IntegratorConfig::leapfrog(),
+            })
+            .insert_resource(PathPredictionConfig {
+                prediction_steps: test_steps,
+                prediction_timestep: crate::TimeInterval::from_seconds(1.0 / 60.0),
+                enabled: true,
+                auto_disable_threshold: None, // Override auto-disable for this test
+            })
+            .insert_resource(TimeScale { scale: time_scale_value, ..Default::default() });
+
+        // Create Earth-Moon-like system
+        let earth_mass = crate::Mass::earth();
+        let moon_mass = crate::Mass::moon();
+        let distance = 384_400_000.0; // meters
+
+        // Calculate orbital velocity for circular orbit
+        let g = 6.674e-11_f32;
+        let orbital_velocity = (g * earth_mass.kg() / distance).sqrt();
+
+        // Create Earth (pinned)
+        prediction_app.world_mut().spawn((
+            crate::CelestialBody { velocity: Vec3::ZERO },
+            earth_mass.clone(),
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            GlobalTransform::default(),
+            crate::Pinned,
+        ));
+
+        // Create Moon (orbiting, with path prediction)
+        let moon_entity = prediction_app.world_mut().spawn((
+            crate::CelestialBody { velocity: Vec3::new(0.0, orbital_velocity, 0.0) },
+            moon_mass.clone(),
+            Transform::from_xyz(distance, 0.0, 0.0),
+            GlobalTransform::default(),
+            PathPrediction::default(),
+            PredictedPath::default(),
+        )).id();
+
+        // Run one update to generate predictions
+        prediction_app.update();
+
+        // Capture predicted path
+        let predicted_positions: Vec<Vec3> = {
+            let world = prediction_app.world();
+            let predicted_path = world.get::<PredictedPath>(moon_entity)
+                .expect("Should have predicted path");
+            predicted_path.points.clone()
+        };
+
+        // Now create a separate app to simulate the actual trajectory
+        crate::integrators::reset_integrator_state(); // Reset state for fresh simulation
+
+        let mut simulation_app = App::new();
+        simulation_app
+            .add_plugins(MinimalPlugins)
+            .add_plugins(TransformPlugin)
+            .add_plugins(crate::CelestialBodyPlugin {
+                config: gravity_config.clone(),
+                integrator_config: crate::integrators::IntegratorConfig::leapfrog(),
+            })
+            .insert_resource(TimeScale { scale: time_scale_value, ..Default::default() });
+
+        // Create same system
+        simulation_app.world_mut().spawn((
+            crate::CelestialBody { velocity: Vec3::ZERO },
+            earth_mass,
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            GlobalTransform::default(),
+            crate::Pinned,
+        ));
+
+        let sim_moon_entity = simulation_app.world_mut().spawn((
+            crate::CelestialBody { velocity: Vec3::new(0.0, orbital_velocity, 0.0) },
+            moon_mass,
+            Transform::from_xyz(distance, 0.0, 0.0),
+            GlobalTransform::default(),
+        )).id();
+
+        // Simulate forward and collect actual positions at the same intervals
+        let sample_count = 10;
+        let sample_interval = test_steps / sample_count;
+        let mut actual_positions = Vec::new();
+
+        let steps_per_update = time_scale_value.floor().max(1.0) as usize;
+        let total_updates = (test_steps + steps_per_update - 1) / steps_per_update;
+
+        for update_num in 0..total_updates {
+            simulation_app.update();
+
+            let current_step = (update_num + 1) * steps_per_update;
+
+            // Sample at regular intervals
+            if current_step % sample_interval == 0 && current_step <= test_steps {
+                let world = simulation_app.world();
+                let transform = world.get::<Transform>(sim_moon_entity)
+                    .expect("Moon should have transform");
+                actual_positions.push(transform.translation);
+            }
+        }
+
+        // Compare predicted vs actual positions
+        let mut max_error = 0.0_f32;
+        let mut total_error = 0.0_f32;
+        let comparisons = actual_positions.len().min(sample_count);
+
+        for (i, actual_pos) in actual_positions.iter().enumerate().take(comparisons) {
+            let sample_step = (i + 1) * sample_interval;
+
+            if sample_step < predicted_positions.len() {
+                let predicted_pos = predicted_positions[sample_step];
+                let error = actual_pos.distance(predicted_pos);
+
+                max_error = max_error.max(error);
+                total_error += error;
+            }
+        }
+
+        let avg_error = total_error / comparisons as f32;
+        let avg_distance = distance; // Approximate orbital distance
+        let error_percent = (avg_error / avg_distance) * 100.0;
+
+        println!("  Samples compared: {}", comparisons);
+        println!("  Average error: {:.2} m ({:.6}%)", avg_error, error_percent);
+        println!("  Maximum error: {:.2} m", max_error);
+
+        // Assert that predictions are accurate (< 1% error)
+        assert!(
+            error_percent < 1.0,
+            "Prediction error too high at {}x speed: {:.6}% (max 1%)",
+            time_scale_value, error_percent
+        );
+
+        println!("  ✓ PASS: Predictions accurate at {}x speed", time_scale_value);
     }
 }
