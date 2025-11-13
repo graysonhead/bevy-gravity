@@ -6,12 +6,17 @@
 /// - Leapfrog maintains excellent long-term energy stability
 ///
 /// The example runs headless (no graphics) and prints energy statistics.
-
 use bevy::{
     prelude::*,
     time::TimeUpdateStrategy,
 };
 use gravity::*;
+
+/// Energy sample interval - store every N physics steps
+const ENERGY_SAMPLE_INTERVAL: usize = 100;
+
+/// Progress reporting interval - print status every N physics steps
+const PROGRESS_REPORT_INTERVAL: usize = 10000;
 
 /// Tracks energy statistics over the simulation
 #[derive(Resource)]
@@ -30,7 +35,7 @@ impl EnergyStats {
         Self {
             integrator_name: integrator_name.to_string(),
             initial_energy: None,
-            energies: Vec::with_capacity(max_physics_steps / 100), // Store every 100th physics step
+            energies: Vec::with_capacity(max_physics_steps / ENERGY_SAMPLE_INTERVAL),
             step_count: 0,
             physics_step_count: 0,
             max_physics_steps,
@@ -43,8 +48,8 @@ impl EnergyStats {
             self.initial_energy = Some(energy);
         }
 
-        // Store energy every 100 physics steps to avoid memory issues
-        if self.physics_step_count % 100 == 0 {
+        // Store energy periodically to avoid memory issues
+        if self.physics_step_count.is_multiple_of(ENERGY_SAMPLE_INTERVAL) {
             self.energies.push(energy);
         }
 
@@ -288,74 +293,6 @@ fn run_simulation(
     run_simulation_with_time_scale(integrator_type, config, max_steps, 1.0);
 }
 
-fn run_simulation_old(
-    integrator_type: IntegratorType,
-    config: GravityConfig,
-    max_steps: usize,
-) {
-    let integrator_name = match integrator_type {
-        IntegratorType::SymplecticEuler => "Symplectic Euler",
-        IntegratorType::Leapfrog => "Leapfrog",
-    };
-
-    let mut app = App::new();
-    app.add_plugins(MinimalPlugins)
-        .add_plugins(TransformPlugin)
-        .add_plugins(CelestialBodyPlugin {
-            config: config.clone(),
-            integrator_config: IntegratorConfig::new(integrator_type),
-        })
-        .insert_resource(EnergyStats::new(integrator_name, max_steps, 1))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_secs_f32(1.0 / 60.0),
-        ))
-        .add_systems(Update, (calculate_and_record_energy, check_completion).chain());
-
-    // Create a simple two-body system: Earth and Moon
-    let central_mass = Mass::earth();
-    let orbiting_mass = Mass::moon();
-    let orbital_distance = Vec3::new(3.0, 0.0, 0.0); // 3000 km from center
-
-    // Calculate stable orbital velocity
-    let orbital_velocity = calculate_orbital_velocity_vector(
-        &config,
-        &central_mass,
-        orbital_distance,
-        Vec3::Y, // Orbit around Y axis
-    );
-
-    // Spawn central body (Earth)
-    app.world_mut().spawn((
-        Transform::from_translation(Vec3::ZERO),
-        GlobalTransform::default(),
-        central_mass,
-        CelestialBody {
-            velocity: Vec3::ZERO,
-        },
-        Name::new("Earth"),
-    ));
-
-    // Spawn orbiting body (Moon)
-    app.world_mut().spawn((
-        Transform::from_translation(orbital_distance),
-        GlobalTransform::default(),
-        orbiting_mass,
-        CelestialBody {
-            velocity: orbital_velocity,
-        },
-        Name::new("Moon"),
-    ));
-
-    // Run the simulation
-    for _ in 0..max_steps {
-        app.update();
-    }
-
-    // Print final statistics
-    let stats = app.world().resource::<EnergyStats>();
-    stats.print_statistics();
-}
-
 /// Calculate total energy (kinetic + potential) of the system
 fn calculate_and_record_energy(
     bodies: Query<(&CelestialBody, &GlobalTransform, &Mass)>,
@@ -394,8 +331,8 @@ fn calculate_and_record_energy(
     let total_energy = kinetic_energy + potential_energy;
     stats.record_energy(total_energy);
 
-    // Print progress every 10000 physics steps
-    if stats.physics_step_count % 10000 == 0 && stats.physics_step_count > 0 {
+    // Print progress periodically
+    if stats.physics_step_count.is_multiple_of(PROGRESS_REPORT_INTERVAL) && stats.physics_step_count > 0 {
         let initial = stats.initial_energy.unwrap_or(0.0);
         let drift = total_energy - initial;
         let drift_percent = (drift / initial.abs()) * 100.0;

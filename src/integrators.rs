@@ -1,6 +1,10 @@
 use bevy::prelude::*;
 use crate::{CelestialBody, GravityConfig, Mass, Pinned};
 
+/// Minimum distance threshold to prevent division by zero in gravity calculations.
+/// Bodies closer than this distance will have zero gravitational force applied.
+const MIN_DISTANCE: f32 = 1e-6;
+
 /// Available integration methods for the gravity simulation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect, Default)]
 pub enum IntegratorType {
@@ -54,10 +58,11 @@ pub trait Integrator {
 /// clean initialization of integrators (particularly Leapfrog which needs initialization).
 pub fn reset_integrator_state() {
     unsafe {
-        // Reset main Leapfrog integrator state
-        *(&mut LEAPFROG_FIRST_RUN as *mut bool) = true;
-        // Reset path prediction Leapfrog state
-        *(&mut PREDICTION_LEAPFROG_FIRST_RUN as *mut bool) = true;
+        // SAFETY: Direct assignment to mutable statics is safe here because this function
+        // isn't called concurrently with the integration functions (guaranteed by
+        // single-threaded Bevy schedule execution).
+        LEAPFROG_FIRST_RUN = true;
+        PREDICTION_LEAPFROG_FIRST_RUN = true;
     }
 }
 
@@ -170,6 +175,9 @@ impl Integrator for Leapfrog {
             .map(|(entity, _, transform, _)| (entity, transform.translation))
             .collect();
 
+        // SAFETY: We access mutable static LEAPFROG_FIRST_RUN to track initialization state.
+        // This is safe because Bevy's schedule runs systems sequentially in a single thread,
+        // ensuring no concurrent access. The flag is only modified here and in reset_integrator_state().
         unsafe {
             if LEAPFROG_FIRST_RUN {
                 // INITIALIZATION: Offset velocities back by half a timestep
@@ -285,6 +293,8 @@ impl Integrator for Leapfrog {
 /// Calculate the change in velocity (delta-v) due to gravitational force from another body
 ///
 /// This computes: Δv = (G * m_other / r²) * direction * dt
+///
+/// Returns Vec3::ZERO if bodies are too close (distance < MIN_DISTANCE) to prevent division by zero.
 pub fn calculate_velocity_impact(
     config: &GravityConfig,
     our_transform: &GlobalTransform,
@@ -296,6 +306,12 @@ pub fn calculate_velocity_impact(
     let our_body_transform = our_transform.translation();
     let other_body_transform = other_transform.translation();
     let distance = our_body_transform.distance(other_body_transform);
+
+    // Prevent division by zero for coincident or very close bodies
+    if distance < MIN_DISTANCE {
+        return Vec3::ZERO;
+    }
+
     let direction = other_body_transform - our_body_transform;
 
     // Use the mass values converted to simulation units
@@ -392,6 +408,9 @@ fn integrate_body_states_leapfrog(
     dt: f32,
 ) {
     // Initialization: Check if this is the first call and offset velocities
+    // SAFETY: We access mutable static PREDICTION_LEAPFROG_FIRST_RUN to track initialization state.
+    // This is safe because path prediction runs sequentially and this flag is only modified here
+    // and in reset_integrator_state().
     unsafe {
         if PREDICTION_LEAPFROG_FIRST_RUN {
             // Initialize by offsetting velocities back by dt/2
@@ -451,6 +470,8 @@ fn integrate_body_states_leapfrog(
 }
 
 /// Calculate velocity impact using raw position vectors (for path prediction)
+///
+/// Returns Vec3::ZERO if bodies are too close (distance < MIN_DISTANCE) to prevent division by zero.
 fn calculate_velocity_impact_between_positions(
     config: &GravityConfig,
     our_position: Vec3,
@@ -460,6 +481,12 @@ fn calculate_velocity_impact_between_positions(
     time_step_secs: f32,
 ) -> Vec3 {
     let distance = our_position.distance(other_position);
+
+    // Prevent division by zero for coincident or very close bodies
+    if distance < MIN_DISTANCE {
+        return Vec3::ZERO;
+    }
+
     let direction = other_position - our_position;
 
     // Use the mass values converted to simulation units

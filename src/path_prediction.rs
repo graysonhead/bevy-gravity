@@ -3,6 +3,9 @@ use crate::{GravityConfig, Mass, CelestialBody, Pinned, TimeInterval, TimeScale}
 use crate::integrators::{self, IntegratorConfig};
 use std::collections::HashMap;
 
+/// Default maximum number of points to display for path visualization
+const DEFAULT_MAX_DISPLAY_POINTS: usize = 500;
+
 /// Configuration for path prediction display per celestial body.
 /// When attached to a body, enables visualization of its predicted trajectory.
 /// The actual prediction is computed system-wide for all bodies to ensure n-body accuracy.
@@ -22,7 +25,7 @@ impl Default for PathPrediction {
         Self {
             display_path: true,
             path_color: Color::srgba(1.0, 1.0, 0.0, 0.8), // Yellow with transparency
-            max_display_points: 500,
+            max_display_points: DEFAULT_MAX_DISPLAY_POINTS,
         }
     }
 }
@@ -77,21 +80,34 @@ struct BodyStateWithEntity {
     state: integrators::BodyState,
 }
 
+/// System parameters for path prediction, grouped to reduce argument count
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct PathPredictionParams<'w> {
+    prediction_config: Res<'w, PathPredictionConfig>,
+    gravity_config: Res<'w, GravityConfig>,
+    integrator_config: Res<'w, IntegratorConfig>,
+    time_scale: Res<'w, TimeScale>,
+    time: Res<'w, Time<Fixed>>,
+}
+
 /// Predicts future paths of all celestial bodies using n-body simulation.
 /// Updates PredictedPath components for bodies that have PathPrediction.
 /// Takes current time scale into account to show accurate future trajectories.
 pub fn predict_paths(
-    prediction_config: Res<PathPredictionConfig>,
-    gravity_config: Res<GravityConfig>,
-    integrator_config: Res<IntegratorConfig>,
-    time_scale: Res<TimeScale>,
-    time: Res<Time<Fixed>>,
+    params: PathPredictionParams,
     bodies: Query<(Entity, &CelestialBody, &Transform, &GlobalTransform, &Mass)>,
     pinned_bodies: Query<Entity, With<Pinned>>,
     path_prediction_bodies: Query<Entity, With<PathPrediction>>,
     mut predicted_paths: Query<&mut PredictedPath>,
     mut commands: Commands,
 ) {
+    let PathPredictionParams {
+        prediction_config,
+        gravity_config,
+        integrator_config,
+        time_scale,
+        time,
+    } = params;
     // Early exit if path prediction is disabled
     if !prediction_config.enabled {
         return;
@@ -276,7 +292,17 @@ pub fn update_path_visualizations(
     }
 }
 
-/// Creates a mesh representing a path as a line strip
+/// Creates a mesh representing a path as a line strip.
+///
+/// If the number of points exceeds `max_points`, this function will subsample
+/// evenly spaced points to stay within the limit.
+///
+/// # Arguments
+/// * `points` - The full set of path points
+/// * `max_points` - Maximum number of points to display
+///
+/// # Returns
+/// A Mesh configured for line strip rendering
 fn create_path_mesh(points: &[Vec3], max_points: usize) -> Mesh {
     if points.is_empty() {
         return Mesh::new(bevy::render::render_resource::PrimitiveTopology::LineStrip, default());
@@ -898,7 +924,7 @@ mod tests {
         let mut actual_positions = Vec::new();
 
         let steps_per_update = time_scale_value.floor().max(1.0) as usize;
-        let total_updates = (test_steps + steps_per_update - 1) / steps_per_update;
+        let total_updates = test_steps.div_ceil(steps_per_update);
 
         for update_num in 0..total_updates {
             simulation_app.update();
@@ -906,7 +932,7 @@ mod tests {
             let current_step = (update_num + 1) * steps_per_update;
 
             // Sample at regular intervals
-            if current_step % sample_interval == 0 && current_step <= test_steps {
+            if current_step.is_multiple_of(sample_interval) && current_step <= test_steps {
                 let world = simulation_app.world();
                 let transform = world.get::<Transform>(sim_moon_entity)
                     .expect("Moon should have transform");

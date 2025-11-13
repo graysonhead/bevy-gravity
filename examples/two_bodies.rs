@@ -31,6 +31,9 @@ struct OrbiterInitialState {
     velocity: Vec3,
 }
 
+/// Type alias for query of celestial bodies without camera tracker (for camera tracking system)
+type BodyTransformQuery<'w, 's> = Query<'w, 's, (&'static Transform, &'static Name), (With<CelestialBody>, Without<CameraTracker>)>;
+
 pub fn main() {
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
@@ -652,7 +655,7 @@ fn update_energy_display(
 
 fn update_time_scale_display(
     mut text_query: Query<(&mut Text, &mut TextColor, &Name)>,
-    mut time_scale: ResMut<gravity::TimeScale>,
+    time_scale: Res<gravity::TimeScale>,
 ) {
     // Calculate steps for display (but don't consume the accumulator)
     let temp_scale = time_scale.clone();
@@ -699,7 +702,7 @@ fn update_time_scale_display(
 
 fn update_camera_tracking(
     mut camera_query: Query<(&mut Transform, &CameraTracker)>,
-    body_query: Query<(&Transform, &Name), (With<CelestialBody>, Without<CameraTracker>)>,
+    body_query: BodyTransformQuery,
 ) {
     for (mut camera_transform, tracker) in camera_query.iter_mut() {
         // Find the target body
