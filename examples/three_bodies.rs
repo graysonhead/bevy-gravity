@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use gravity::{CelestialBodyPlugin, GravityConfig, Mass, CelestialBody, PathPrediction};
+use bevy_gravity::{CelestialBodyPlugin, GravityConfig, Mass, CelestialBody, PathPrediction};
 
 fn main() {
     App::new()
@@ -53,7 +53,7 @@ fn setup(
         Transform::from_xyz(0.0, 0.0, 0.0),
         sun_mass.clone(),
         CelestialBody { velocity: Vec3::ZERO },
-        gravity::Pinned,
+        bevy_gravity::Pinned,
         PathPrediction {
             display_path: true,
             path_color: Color::srgb(1.0, 0.9, 0.2),
@@ -64,7 +64,7 @@ fn setup(
     // Earth (orbiting sun)
     let earth_position = Vec3::new(2.0, 0.0, 0.0);
     let orbit_axis = Vec3::Y; // Orbit in X-Z plane
-    let earth_velocity = gravity::calculate_orbital_velocity_vector(
+    let earth_velocity = bevy_gravity::calculate_orbital_velocity_vector(
         &config,
         &sun_mass,
         earth_position,
@@ -94,7 +94,7 @@ fn setup(
     // Position relative to earth, velocity is earth's velocity + orbital velocity around earth
     let moon_offset = Vec3::new(0.20, 0.0, 0.0); // Even closer to earth
     let moon_position = earth_position + moon_offset;
-    let moon_orbital_velocity = gravity::calculate_orbital_velocity_vector(
+    let moon_orbital_velocity = bevy_gravity::calculate_orbital_velocity_vector(
         &config,
         &earth_mass,
         moon_offset,

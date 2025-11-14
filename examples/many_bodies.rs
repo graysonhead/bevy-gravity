@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
 };
 
-use gravity::*;
+use bevy_gravity::*;
 
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 

@@ -10,7 +10,7 @@ use bevy::{
     prelude::*,
     time::TimeUpdateStrategy,
 };
-use gravity::*;
+use bevy_gravity::*;
 
 /// Energy sample interval - store every N physics steps
 const ENERGY_SAMPLE_INTERVAL: usize = 100;
@@ -195,7 +195,7 @@ fn run_simulation_with_time_scale(
 ) {
     // IMPORTANT: Reset integrator state before each simulation to ensure proper initialization
     // This is especially critical for Leapfrog which needs to initialize velocities to v(t-dt/2)
-    gravity::reset_integrator_state();
+    bevy_gravity::reset_integrator_state();
 
     let integrator_name = match integrator_type {
         IntegratorType::SymplecticEuler => format!("Symplectic Euler ({}x speed)", time_scale),
@@ -308,7 +308,7 @@ fn calculate_and_record_energy(
     // Calculate kinetic energy: KE = 0.5 * m * v^2
     let mut kinetic_energy = 0.0;
     for (body, _transform, mass) in &body_vec {
-        let mass_units = config.kg_to_mass_units(mass.kg());
+        let mass_units: f32 = config.kg_to_mass_units(mass.kg());
         let speed_squared = body.velocity.length_squared();
         kinetic_energy += 0.5 * mass_units * speed_squared;
     }
@@ -320,9 +320,9 @@ fn calculate_and_record_energy(
             let (_body1, transform1, mass1) = body_vec[i];
             let (_body2, transform2, mass2) = body_vec[j];
 
-            let distance = transform1.translation().distance(transform2.translation());
-            let mass1_units = config.kg_to_mass_units(mass1.kg());
-            let mass2_units = config.kg_to_mass_units(mass2.kg());
+            let distance: f32 = transform1.translation().distance(transform2.translation());
+            let mass1_units: f32 = config.kg_to_mass_units(mass1.kg());
+            let mass2_units: f32 = config.kg_to_mass_units(mass2.kg());
 
             potential_energy -= config.gravitational_constant() * mass1_units * mass2_units / distance;
         }

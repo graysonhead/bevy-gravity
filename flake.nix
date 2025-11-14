@@ -14,7 +14,7 @@
         "x86_64-linux"
       ];
       overlays = [ (import rust-overlay) ];
-      program_name = "gravity";
+      program_name = "bevy-gravity";
     in
     builtins.foldl'
       (outputs: system:

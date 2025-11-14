@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
 };
 
-use gravity::*;
+use bevy_gravity::*;
 
 /// Marker component for the controls panel UI
 #[derive(Component)]
@@ -49,15 +49,15 @@ pub fn main() {
         // Use planetary scale for realistic simulation
         .add_plugins(CelestialBodyPlugin {
             config: GravityConfig {
-                length_scale: gravity::Length::from_kilometers(1000.0), // 1000 km per unit (same as planetary())
-                mass_scale: gravity::Mass::earth(),                     // Earth masses
+                length_scale: bevy_gravity::Length::from_kilometers(1000.0), // 1000 km per unit (same as planetary())
+                mass_scale: bevy_gravity::Mass::earth(),                     // Earth masses
             },
             ..default()
         })
         // Override path prediction config for longer predictions
-        .insert_resource(gravity::PathPredictionConfig {
+        .insert_resource(bevy_gravity::PathPredictionConfig {
             prediction_steps: 100000, // Predict many steps into the future for complete orbits
-            prediction_timestep: gravity::TimeInterval::from_seconds(1.0 / 60.0),
+            prediction_timestep: bevy_gravity::TimeInterval::from_seconds(1.0 / 60.0),
             enabled: true,
             auto_disable_threshold: None, // Auto-disable at 100x+ speed
         })
@@ -148,7 +148,7 @@ fn spawn_scene(
     let orbit_axis = Vec3::Y; // Orbit around Y-axis (so orbit occurs in X-Z plane)
 
     // Calculate the exact velocity needed for a stable circular orbit
-    let orbital_velocity = gravity::calculate_orbital_velocity_vector(
+    let orbital_velocity = bevy_gravity::calculate_orbital_velocity_vector(
         &config,
         &earth_mass,
         orbital_position,
@@ -185,9 +185,9 @@ fn spawn_scene(
     // Print some info about the simulation
     let orbital_radius = orbital_position.length();
     let orbital_radius_length =
-        gravity::Length::from_meters(config.units_to_meters(orbital_radius));
+        bevy_gravity::Length::from_meters(config.units_to_meters(orbital_radius));
     let orbital_speed =
-        gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
+        bevy_gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
     let real_distance_km = config.units_to_meters(orbital_radius) / 1000.0;
     let real_speed_kmh = config.units_to_meters(orbital_speed) * 3.6; // Convert m/s to km/h
 
@@ -446,7 +446,7 @@ fn handle_ui_controls(
 
 fn handle_time_scale_controls(
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut time_scale: ResMut<gravity::TimeScale>,
+    mut time_scale: ResMut<bevy_gravity::TimeScale>,
 ) {
     // Pause/Resume with Space
     if keyboard.just_pressed(KeyCode::Space) {
@@ -491,7 +491,7 @@ fn handle_velocity_controls(
 
     // First, find Earth's position (we need this before modifying anything)
     let mut earth_position = Vec3::ZERO;
-    for (_entity, _body, transform, name) in all_bodies.iter() {
+    for (_entity, _body, transform, name) in &all_bodies {
         if name.as_str() == "Earth" {
             earth_position = transform.translation;
             break;
@@ -499,7 +499,7 @@ fn handle_velocity_controls(
     }
 
     // Orbiter velocity controls - find Orbiter and apply changes
-    for (_entity, mut celestial_body, mut transform, name) in all_bodies.iter_mut() {
+    for (_entity, mut celestial_body, mut transform, name) in &mut all_bodies {
         if name.as_str() == "Orbiter" {
             let mut velocity_modified = false;
 
@@ -540,13 +540,13 @@ fn handle_velocity_controls(
 
                 // Use the same config as our simulation
                 let config = GravityConfig {
-                    length_scale: gravity::Length::from_kilometers(1000.0),
-                    mass_scale: gravity::Mass::earth(),
+                    length_scale: bevy_gravity::Length::from_kilometers(1000.0),
+                    mass_scale: bevy_gravity::Mass::earth(),
                 };
                 let earth_mass = Mass::earth();
 
                 // Calculate circular orbital velocity for current position
-                let orbital_velocity = gravity::calculate_orbital_velocity_vector(
+                let orbital_velocity = bevy_gravity::calculate_orbital_velocity_vector(
                     &config,
                     &earth_mass,
                     relative_position,
@@ -584,15 +584,15 @@ fn handle_velocity_controls(
     // Pin/Unpin Central Body with P key
     if keyboard.just_pressed(KeyCode::KeyP) {
         // Find Central Body entity
-        for (entity, _, _, name) in all_bodies.iter() {
+        for (entity, _, _, name) in &all_bodies {
             if name.as_str() == "Central Body" {
                 if pinned_query.contains(entity) {
                     // Unpin Central Body
-                    gravity::unpin_body(&mut commands, entity);
+                    bevy_gravity::unpin_body(&mut commands, entity);
                     info!("Central Body unpinned - now free to move");
                 } else {
                     // Pin Central Body
-                    gravity::pin_body(&mut commands, entity);
+                    bevy_gravity::pin_body(&mut commands, entity);
                     info!("Central Body pinned - position fixed");
                 }
                 break;
@@ -602,7 +602,7 @@ fn handle_velocity_controls(
 
     // Reset Central Body position with T key
     if keyboard.just_pressed(KeyCode::KeyT) {
-        for (_entity, mut celestial_body, mut transform, name) in all_bodies.iter_mut() {
+        for (_entity, mut celestial_body, mut transform, name) in &mut all_bodies {
             if name.as_str() == "Central Body" {
                 // Reset Central Body to origin
                 transform.translation = Vec3::ZERO;
@@ -622,9 +622,9 @@ fn update_energy_display(
     config: Res<GravityConfig>,
 ) {
     // Calculate energies
-    let kinetic_energy = gravity::calculate_total_kinetic_energy(&config, &bodies_with_velocity);
+    let kinetic_energy = bevy_gravity::calculate_total_kinetic_energy(&config, &bodies_with_velocity);
     let potential_energy =
-        gravity::calculate_total_potential_energy(&config, &bodies_with_position);
+        bevy_gravity::calculate_total_potential_energy(&config, &bodies_with_position);
     let total_energy = kinetic_energy + potential_energy;
 
     // Helper function to format energy values in scientific notation
@@ -655,7 +655,7 @@ fn update_energy_display(
 
 fn update_time_scale_display(
     mut text_query: Query<(&mut Text, &mut TextColor, &Name)>,
-    time_scale: Res<gravity::TimeScale>,
+    time_scale: Res<bevy_gravity::TimeScale>,
 ) {
     // Calculate steps for display (but don't consume the accumulator)
     let temp_scale = time_scale.clone();
@@ -706,14 +706,14 @@ fn update_camera_tracking(
 ) {
     for (mut camera_transform, tracker) in camera_query.iter_mut() {
         // Find the target body
-        for (body_transform, name) in body_query.iter() {
+        for (body_transform, name) in &body_query {
             if name.as_str() == tracker.target_name {
                 let target_position = body_transform.translation;
                 let new_camera_position = target_position + tracker.offset;
 
                 // Update camera position and look at target
                 camera_transform.translation = new_camera_position;
-                camera_transform.look_at(target_position, Vec3::Z);
+                *camera_transform = camera_transform.looking_at(target_position, Vec3::Z);
                 break;
             }
         }

@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
 };
 
-use gravity::*;
+use bevy_gravity::*;
 
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 
@@ -16,8 +16,8 @@ fn main() {
         // Use planetary scale for realistic simulation
         .add_plugins(CelestialBodyPlugin {
             config: GravityConfig {
-                length_scale: gravity::Length::from_kilometers(1000.0), // 1000 km per unit
-                mass_scale: gravity::Mass::earth(),                     // Earth masses
+                length_scale: bevy_gravity::Length::from_kilometers(1000.0), // 1000 km per unit
+                mass_scale: bevy_gravity::Mass::earth(),                     // Earth masses
             },
             ..default()
         })
@@ -84,7 +84,7 @@ fn spawn_scene(
     let orbit_axis = Vec3::Y; // Orbit around Y-axis (so orbit occurs in X-Z plane)
 
     // Calculate the exact velocity needed for a stable circular orbit
-    let orbital_velocity = gravity::calculate_orbital_velocity_vector(
+    let orbital_velocity = bevy_gravity::calculate_orbital_velocity_vector(
         &config,
         &earth_mass,
         orbital_position,
@@ -111,7 +111,7 @@ fn spawn_scene(
 
     // Add a second orbiting body for more interesting dynamics
     let asteroid_position = Vec3::new(-4.5, 0.0, 0.0);
-    let asteroid_velocity = gravity::calculate_orbital_velocity_vector(
+    let asteroid_velocity = bevy_gravity::calculate_orbital_velocity_vector(
         &config,
         &earth_mass,
         asteroid_position,
@@ -137,8 +137,8 @@ fn spawn_scene(
     // Print some info about the simulation
     let orbital_radius_bevy_units = orbital_position.length();
     let orbital_radius_meters = config.units_to_meters(orbital_radius_bevy_units);
-    let orbital_radius_length = gravity::Length::from_meters(orbital_radius_meters);
-    let orbital_speed = gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
+    let orbital_radius_length = bevy_gravity::Length::from_meters(orbital_radius_meters);
+    let orbital_speed = bevy_gravity::calculate_orbital_velocity(&config, &earth_mass, &orbital_radius_length);
     let real_distance_km = orbital_radius_meters / 1000.0;
     let real_speed_kmh = config.units_to_meters(orbital_speed) * 3.6; // Convert m/s to km/h
 
@@ -179,7 +179,7 @@ fn keyboard_controls(
         info!("Press 'I' to toggle integrator (Symplectic Euler ↔ Leapfrog)");
         info!("Press 'H' to show this help");
         info!("=== Current Status ===");
-        for (_entity, name, pinned) in celestial_bodies.iter() {
+        for (_entity, name, pinned) in &celestial_bodies {
             if pinned.is_some() {
                 info!("{} - PINNED", name.as_str());
             } else {
@@ -200,7 +200,7 @@ fn keyboard_controls(
 
     // Toggle pinning based on keyboard input
     if keyboard.just_pressed(KeyCode::Digit1) {
-        for (entity, name, pinned) in celestial_bodies.iter() {
+        for (entity, name, pinned) in &celestial_bodies {
             if name.as_str().contains("Earth") {
                 if pinned.is_some() {
                     unpin_body(&mut commands, entity);
@@ -215,7 +215,7 @@ fn keyboard_controls(
     }
 
     if keyboard.just_pressed(KeyCode::Digit2) {
-        for (entity, name, pinned) in celestial_bodies.iter() {
+        for (entity, name, pinned) in &celestial_bodies {
             if name.as_str().contains("Moon") {
                 if pinned.is_some() {
                     unpin_body(&mut commands, entity);
@@ -230,7 +230,7 @@ fn keyboard_controls(
     }
 
     if keyboard.just_pressed(KeyCode::Digit3) {
-        for (entity, name, pinned) in celestial_bodies.iter() {
+        for (entity, name, pinned) in &celestial_bodies {
             if name.as_str().contains("Asteroid") {
                 if pinned.is_some() {
                     unpin_body(&mut commands, entity);
